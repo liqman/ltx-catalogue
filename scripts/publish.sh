@@ -47,8 +47,12 @@ else
 fi
 
 # ---- idempotence: only commit when the artifact changed ------------------
+# NOTE: the path handed to `git show` must be repo-relative.  An absolute
+# path is not a valid tree path and the lookup silently fails, which would
+# make the script think the data always changed.
 NEW=$(sha256sum "$CSV" | cut -d' ' -f1)
-OLD=$(git show "HEAD:$CSV" 2>/dev/null | sha256sum | cut -d' ' -f1 || true)
+OLD=$(git show "HEAD:data/ltx_catalogue.csv" 2>/dev/null | sha256sum | cut -d' ' -f1 || true)
+[ -z "$OLD" ] && OLD="none"
 
 if [ "$NEW" = "$OLD" ] && git diff --quiet -- README.md 2>/dev/null; then
   log "data unchanged (sha256 $NEW) — nothing to commit"
