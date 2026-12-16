@@ -5,8 +5,9 @@
 # commits and makes "when did the data last change?" unanswerable, so the
 # commit is gated on the CSV hash.
 #
-# The token never enters the repository: GIT_ASKPASS points at a helper that
-# reads it from a file outside the working tree.
+# Authentication uses an SSH deploy key.  The private key lives OUTSIDE the
+# repository (mode 600) and is referenced through GIT_SSH_COMMAND, so no
+# credential ever enters .git/config, the remote URL, or any tracked file.
 #
 # Usage
 #   bash scripts/publish.sh <repo-url> [branch]
@@ -15,22 +16,21 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 
-REPO_URL="${1:-${LTX_REPO_URL:-}}"
+REPO_URL="${1:-${LTX_REPO_URL:-git@github.com:liqman/ltx-catalogue.git}}"
 BRANCH="${2:-${LTX_BRANCH:-main}}"
 CSV="$ROOT/data/ltx_catalogue.csv"
 README="$ROOT/README.md"
 
-TOKEN_FILE="${GITHUB_TOKEN_FILE:-/root/.config/ltx-dataset/github_token}"
+SSH_KEY="${LTX_SSH_KEY:-/root/.config/ltx-dataset/id_ed25519}"
 
 log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
 die() { log "ERROR: $*"; exit 1; }
 
 [ -n "$REPO_URL" ] || die "no repo url given"
 [ -f "$CSV" ] || die "missing $CSV"
-[ -r "$TOKEN_FILE" ] || die "token file not readable: $TOKEN_FILE"
+[ -r "$SSH_KEY" ] || die "ssh key not readable: $SSH_KEY"
 
-export GIT_ASKPASS="$HERE/askpass.sh"
-export GITHUB_TOKEN_FILE="$TOKEN_FILE"
+export GIT_SSH_COMMAND="ssh -i $SSH_KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/root/.ssh/known_hosts -o IdentitiesOnly=yes"
 export GIT_TERMINAL_PROMPT=0
 export GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-ltx-dataset-bot}"
 export GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-ltx-dataset-bot@users.noreply.github.com}"
