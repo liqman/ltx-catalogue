@@ -18,17 +18,23 @@
 #   8. validate
 #   9. commit + push (only when the data actually changed)
 #
-# Env
-#   LTX_WORK        working dir with the site harvester   (default workspace/ltx)
-#   LTX_REPO_DIR    the git working tree                 (default workspace/dataset-repo)
-#   LTX_REPO_URL    git remote                           (default git@github.com:liqman/ltx-catalogue.git)
+# Env (all required — no local path is baked into the published repo)
+#   LTX_WORK        working dir with the site harvester
+#   LTX_REPO_DIR    the git working tree
+#   LTX_REPO_URL    git remote
+#   LTX_SSH_KEY     the deploy key used to push
+#   LTX_LOG_DIR     where the run log goes (default $LTX_REPO_DIR/logs)
 set -uo pipefail
 
-WORK="${LTX_WORK:-/root/.hermes/profiles/hacker/workspace/ltx}"
-REPO_DIR="${LTX_REPO_DIR:-/root/.hermes/profiles/hacker/workspace/dataset-repo}"
-REPO_URL="${LTX_REPO_URL:-git@github.com:liqman/ltx-catalogue.git}"
-SSH_KEY="${LTX_SSH_KEY:-/root/.config/ltx-dataset/id_ed25519}"
-LOG_DIR="$REPO_DIR/logs"
+# The working tree holds only the data and the scripts; every path that
+# points at the machine running the job is read from the environment so no
+# local layout leaks into the published repository.
+WORK="${LTX_WORK:?LTX_WORK must point at the harvest workspace}"
+REPO_DIR="${LTX_REPO_DIR:?LTX_REPO_DIR must point at the git working tree}"
+REPO_URL="${LTX_REPO_URL:?LTX_REPO_URL must be set}"
+SSH_KEY="${LTX_SSH_KEY:?LTX_SSH_KEY must point at the deploy key}"
+COOKIE_FILE="${LTX_COOKIE_FILE:-/tmp/ltx_cookies.json}"
+LOG_DIR="${LTX_LOG_DIR:-$REPO_DIR/logs}"
 LOG="$LOG_DIR/refresh-$(date +%Y%m%d).log"
 
 mkdir -p "$LOG_DIR"
@@ -38,18 +44,18 @@ echo "=================== $(date '+%F %T') refresh start ==================="
 log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
 die() { log "ERROR: $*"; exit 1; }
 
-export GIT_SSH_COMMAND="ssh -i $SSH_KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/root/.ssh/known_hosts"
+export GIT_SSH_COMMAND="ssh -i $SSH_KEY -o StrictHostKeyChecking=no -o IdentitiesOnly=yes"
 
 # ---- 0. gate cookie ------------------------------------------------------
-if [ ! -s /tmp/ltx_cookies.json ]; then
+if [ ! -s "$COOKIE_FILE" ]; then
   log "gate cookie missing -> solving via local Chrome"
-  python3 "$WORK/solve_gate3.py" --out /tmp/ltx_cookies.json \
+  python3 "$WORK/solve_gate3.py" --out "$COOKIE_FILE" \
     || die "could not obtain the gate cookie (site will be skipped today)"
 else
   log "gate cookie present, verifying"
   ( cd "$WORK" && node probe2.mjs ) || {
     log "gate cookie stale -> re-solving"
-    python3 "$WORK/solve_gate3.py" --out /tmp/ltx_cookies.json \
+    python3 "$WORK/solve_gate3.py" --out "$COOKIE_FILE" \
       || die "could not refresh the gate cookie"
   }
 fi

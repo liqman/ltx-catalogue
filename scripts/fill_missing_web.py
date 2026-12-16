@@ -45,6 +45,7 @@ UA = ('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
 RE_VID = re.compile(r'/v/([A-Za-z0-9]+)')
 RE_COVER_VID = re.compile(r'/covers/[0-9a-z]{2}/([A-Za-z0-9]+)\.jpg')
 RE_SEARCH = re.compile(r'/v/([A-Za-z0-9]+)"', re.S)
+KANA = re.compile(r'[ぁ-ゟァ-ヿ]')
 
 FILLABLE = ['title', 'title_zh', 'date', 'maker', 'director', 'actors',
             'cover', 'url']
@@ -88,6 +89,8 @@ def main():
     ap.add_argument('--report', default=None)
     ap.add_argument('--gap', type=float, default=1.4)
     ap.add_argument('--limit', type=int, default=0)
+    ap.add_argument('--budget', type=float, default=0,
+                    help='stop after this many seconds (0 = no limit)')
     args = ap.parse_args()
 
     rows = list(csv.DictReader(open(args.csv, encoding='utf-8-sig')))
@@ -104,6 +107,10 @@ def main():
 
     stats = {}
     resolved = 0
+    t0 = time.time()
+
+    def out_of_budget():
+        return args.budget and (time.time() - t0) > args.budget
 
     def flush(rows, header, path):
         """Write the current state out.
@@ -125,6 +132,11 @@ def main():
         os.replace(tmp, path)
 
     for i, (r, gaps) in enumerate(todo, 1):
+        if out_of_budget():
+            print(f'  time budget reached after {i} rows '
+                  f'({time.time() - t0:.0f}s) — the rest is left for tomorrow',
+                  file=sys.stderr)
+            break
         vid = vid_of(r)
         if not vid:
             vid = search_vid(r['code'])
@@ -141,9 +153,17 @@ def main():
             val = d.get(col)
             if col == 'actors':
                 val = ' | '.join(d.get('actors') or []) if d.get('actors') else ''
-            if val and str(val).strip():
-                r[col] = str(val).strip()
-                stats[col] = stats.get(col, 0) + 1
+            if not val:
+                continue
+            val = str(val).strip()
+            # javdb has no Chinese title for most works, so its visible title
+            # is the Japanese original.  It must not be copied into title_zh:
+            # that column is the Chinese one.  The Japanese original stays in
+            # `title`.
+            if col == 'title_zh' and KANA.search(val):
+                continue
+            r[col] = val
+            stats[col] = stats.get(col, 0) + 1
         if i % 20 == 0:
             print(f'  [{i}/{len(todo)}] resolved={resolved} '
                   f'filled={sum(stats.values())}', file=sys.stderr)

@@ -20,13 +20,13 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 
-WORK="${LTX_WORK:-/root/.hermes/profiles/hacker/workspace/ltx}"
+WORK="${LTX_WORK:?LTX_WORK must point at the harvest workspace}"
 BASE_CSV="${LTX_BASE_CSV:-$WORK/ltx_updated.csv}"
 SITE_JSON="${LTX_SITE_JSON:-$WORK/raw_items.json}"
 JAVDB_CACHE="${LTX_JAVDB_CACHE:-$WORK/javdb_detail_final.json}"
 OUT_CSV="$ROOT/data/ltx_catalogue.csv"
 README="$ROOT/README.md"
-LOG_DIR="$ROOT/logs"
+LOG_DIR="${LTX_LOG_DIR:-$ROOT/logs}"
 
 mkdir -p "$ROOT/data" "$ROOT/cache" "$LOG_DIR"
 
@@ -38,9 +38,11 @@ if [ ! -f "$SITE_JSON" ]; then
   die "site dump missing: $SITE_JSON (run the site harvester first)"
 fi
 
+# NOTE: the merge already ran in refresh_daily.sh (it needs the work dir as
+# cwd).  When this pipeline is run on its own, run it here too.
 log "merging site dump into base"
-BASE_CSV="$BASE_CSV" OUT_CSV="$BASE_CSV" \
-  python3 "$WORK/update_from_site.py" || die "merge failed"
+( cd "$WORK" && BASE_CSV="$BASE_CSV" OUT_CSV="$BASE_CSV" \
+    python3 "$WORK/update_from_site.py" ) || die "merge failed"
 
 # ---- 2. fill -------------------------------------------------------------
 log "normalising + filling fields"
@@ -48,6 +50,7 @@ python3 "$HERE/fill_fields.py" \
   --src "$BASE_CSV" \
   --out "$ROOT/data/_filled.csv" \
   --javdb-detail "$JAVDB_CACHE" \
+  --javdb-gap "$ROOT/cache/javdb_gap.json" \
   --report "$ROOT/data/fill_report.json" || die "fill failed"
 
 # ---- 3. subset -----------------------------------------------------------
@@ -74,10 +77,24 @@ rm -f "$ROOT/data/_subset.csv"
 # filled from the public javdb detail page.  Only empty cells are written.
 log "filling the remaining gaps from the web"
 python3 "$HERE/fill_missing_web.py" \
-  --src "$OUT_CSV" \
+  --csv "$OUT_CSV" \
   --out "$ROOT/data/_webfilled.csv" \
+  --gap "${LTX_WEB_GAP:-1.1}" \
+  --budget "${LTX_WEB_BUDGET:-900}" \
   --report "$ROOT/data/web_fill_report.json" || die "web fill failed"
 mv "$ROOT/data/_webfilled.csv" "$OUT_CSV"
+
+# ---- 5b. make sure title_zh is Chinese ----------------------------------
+# The upstream only publishes a Chinese title for part of the catalogue, and
+# the web fill copies javdb's Japanese title into title_zh for the rest.
+# This step drops any Japanese value and fills the empty ones with a real
+# Chinese translation.
+log "ensuring title_zh is Chinese"
+python3 "$HERE/ensure_chinese_titles.py" \
+  --csv "$OUT_CSV" \
+  --cache "$ROOT/cache/mt_zh.json" \
+  --mt-cache "${LTX_MT_CACHE:-$WORK/mt_cache.json}" \
+  --mt-work "${LTX_MT_WORK:-$WORK}" || die "chinese title step failed"
 
 # ---- 6. readme -----------------------------------------------------------
 log "generating README"

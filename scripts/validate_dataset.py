@@ -29,6 +29,7 @@ LETTERS = 'ABCDEFGHIJK' + 'N' + 'QR'
 
 RE_ISO = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 RE_CTRL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+RE_KANA = re.compile(r'[ぁ-ゟァ-ヿ]')
 RE_ED2K = re.compile(
     r'^ed2k://\|file\|[^|]*\|\d+\|[0-9A-Fa-f]{32}(?:\|h=[A-Za-z0-9]+)?\|[/]?$')
 RE_MAGNET = re.compile(r'^magnet:\?')
@@ -43,10 +44,13 @@ MIN_DATE = date(1980, 1, 1)
 MAX_DATE = date(2035, 12, 31)
 
 # A column whose fill rate drops below this is considered broken.
+# `links` is 100% except for the handful of works the upstream has indexed
+# but not yet published a file for (pending upstream), so the threshold sits
+# just below that.
 MIN_COVERAGE = {
     'code': 1.0, 'title': 0.95, 'title_zh': 0.95, 'actors': 0.93,
     'date': 0.95, 'maker': 0.95, 'cover': 0.93, 'url': 0.95, 'score': 0.90,
-    'votes': 0.97, 'links': 1.0, 'shot': 0.75, 'added_at': 0.90,
+    'votes': 0.97, 'links': 0.999, 'shot': 0.75, 'added_at': 0.90,
     'director': 0.70,
 }
 
@@ -190,6 +194,15 @@ def main():
         errors += fail(f'{len(ctrl)} rows contain control characters, e.g. {ctrl[:5]}')
     else:
         print('  OK  no control characters')
+
+    # title_zh is the Chinese column: it must not carry a Japanese title.
+    kana = [r['code'] for r in rows
+            if RE_KANA.search(r.get('title_zh') or '')]
+    if kana:
+        errors += fail(f'{len(kana)} rows have Japanese kana in title_zh, '
+                       f'e.g. {kana[:5]}')
+    else:
+        print('  OK  title_zh carries no Japanese kana')
 
     # ---- 5. coverage ------------------------------------------------------
     print('=== 5. COVERAGE ===')

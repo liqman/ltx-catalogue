@@ -21,16 +21,16 @@ BRANCH="${2:-${LTX_BRANCH:-main}}"
 CSV="$ROOT/data/ltx_catalogue.csv"
 README="$ROOT/README.md"
 
-SSH_KEY="${LTX_SSH_KEY:-/root/.config/ltx-dataset/id_ed25519}"
+SSH_KEY="${LTX_SSH_KEY:-}"
 
 log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
 die() { log "ERROR: $*"; exit 1; }
 
 [ -n "$REPO_URL" ] || die "no repo url given"
 [ -f "$CSV" ] || die "missing $CSV"
-[ -r "$SSH_KEY" ] || die "ssh key not readable: $SSH_KEY"
+[ -n "$SSH_KEY" ] && [ -r "$SSH_KEY" ] || die "ssh key not readable: $SSH_KEY"
 
-export GIT_SSH_COMMAND="ssh -i $SSH_KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/root/.ssh/known_hosts -o IdentitiesOnly=yes"
+export GIT_SSH_COMMAND="ssh -i $SSH_KEY -o StrictHostKeyChecking=no -o IdentitiesOnly=yes"
 export GIT_TERMINAL_PROMPT=0
 export GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-ltx-dataset-bot}"
 export GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-ltx-dataset-bot@users.noreply.github.com}"
@@ -54,12 +54,17 @@ NEW=$(sha256sum "$CSV" | cut -d' ' -f1)
 OLD=$(git show "HEAD:data/ltx_catalogue.csv" 2>/dev/null | sha256sum | cut -d' ' -f1 || true)
 [ -z "$OLD" ] && OLD="none"
 
-if [ "$NEW" = "$OLD" ] && git diff --quiet -- README.md 2>/dev/null; then
+# The scripts are part of the published repository too, so a change to them
+# must be published as well — otherwise the repo would keep running an older
+# pipeline than the one on disk.
+git add -- "$CSV" "$README" "$HERE"
+
+if [ "$NEW" = "$OLD" ] && git diff --quiet -- README.md 2>/dev/null \
+   && git diff --quiet --cached 2>/dev/null; then
   log "data unchanged (sha256 $NEW) — nothing to commit"
   exit 0
 fi
 
-git add -- "$CSV" "$README"
 git commit -q -m "data: update catalogue ($(date -u +%F)) [${NEW:0:12}]" \
   || die "commit failed"
 
