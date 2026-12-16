@@ -54,15 +54,36 @@ python3 "$HERE/fill_fields.py" \
 log "subsetting to the published columns"
 python3 "$HERE/subset_columns.py" \
   --src "$ROOT/data/_filled.csv" \
-  --out "$OUT_CSV" \
+  --out "$ROOT/data/_subset.csv" \
   --report "$ROOT/data/coverage.json" || die "subset failed"
 rm -f "$ROOT/data/_filled.csv"
 
-# ---- 4. readme -----------------------------------------------------------
+# ---- 4. dedupe by magnet / ed2k file identity ---------------------------
+# The catalogue carries the same work under several 番号 spellings; they are
+# merged into one row because they point at the same file.
+log "de-duplicating by file identity"
+python3 "$HERE/dedupe_by_magnet.py" \
+  --src "$ROOT/data/_subset.csv" \
+  --out "$OUT_CSV" \
+  --report "$ROOT/data/dedupe_report.json" || die "dedupe failed"
+rm -f "$ROOT/data/_subset.csv"
+
+# ---- 5. fill the remaining gaps from the web -----------------------------
+# The upstream catalogue is incomplete for freshly indexed works: the date,
+# studio, cast, director, cover or URL may still be missing.  Those cells are
+# filled from the public javdb detail page.  Only empty cells are written.
+log "filling the remaining gaps from the web"
+python3 "$HERE/fill_missing_web.py" \
+  --src "$OUT_CSV" \
+  --out "$ROOT/data/_webfilled.csv" \
+  --report "$ROOT/data/web_fill_report.json" || die "web fill failed"
+mv "$ROOT/data/_webfilled.csv" "$OUT_CSV"
+
+# ---- 6. readme -----------------------------------------------------------
 log "generating README"
 python3 "$HERE/gen_readme.py" --csv "$OUT_CSV" --out "$README" || die "readme failed"
 
-# ---- 5. validate ---------------------------------------------------------
+# ---- 7. validate ---------------------------------------------------------
 log "validating"
 python3 "$HERE/validate_dataset.py" --csv "$OUT_CSV" || die "validation failed"
 
