@@ -1,0 +1,7 @@
+# local caches and intermediate artefacts — never published
+cache/
+data/_*.csv
+data/*.json
+logs/
+*.pyc
+__pycache__/

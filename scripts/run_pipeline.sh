@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Rebuild the published dataset from the upstream full catalogue.
+#
+# Stages
+#   1. merge     : the upstream site dump is merged into the previous
+#                   published full CSV (append-only: old rows are kept)
+#   2. fill      : normalise formats and fill empty cells from javdb
+#   3. subset    : keep only the published column letters, with redaction
+#   4. readme    : regenerate the overview from the published CSV
+#   5. validate  : format + coverage checks, non-zero exit on failure
+#
+# Every stage is idempotent and safe to re-run.  The script never prompts and
+# never blocks: a missing cookie or a rate-limited upstream makes it log and
+# exit non-zero instead of waiting.
+#
+# Usage
+#   bash scripts/run_pipeline.sh [--base <full.csv>] [--site <raw_items.json>]
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/.." && pwd)"
+
+WORK="${LTX_WORK:-/root/.hermes/profiles/hacker/workspace/ltx}"
+BASE_CSV="${LTX_BASE_CSV:-$WORK/ltx_updated.csv}"
+SITE_JSON="${LTX_SITE_JSON:-$WORK/raw_items.json}"
+JAVDB_CACHE="${LTX_JAVDB_CACHE:-$WORK/javdb_detail_final.json}"
+OUT_CSV="$ROOT/data/ltx_catalogue.csv"
+README="$ROOT/README.md"
+LOG_DIR="$ROOT/logs"
+
+mkdir -p "$ROOT/data" "$ROOT/cache" "$LOG_DIR"
+
+log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
+die() { log "ERROR: $*"; exit 1; }
+
+# ---- 1. merge ------------------------------------------------------------
+if [ ! -f "$SITE_JSON" ]; then
+  die "site dump missing: $SITE_JSON (run the site harvester first)"
+fi
+
+log "merging site dump into base"
+BASE_CSV="$BASE_CSV" OUT_CSV="$BASE_CSV" \
+  python3 "$WORK/update_from_site.py" || die "merge failed"
+
+# ---- 2. fill -------------------------------------------------------------
+log "normalising + filling fields"
+python3 "$HERE/fill_fields.py" \
+  --src "$BASE_CSV" \
+  --out "$ROOT/data/_filled.csv" \
+  --javdb-detail "$JAVDB_CACHE" \
+  --report "$ROOT/data/fill_report.json" || die "fill failed"
+
+# ---- 3. subset -----------------------------------------------------------
+log "subsetting to the published columns"
+python3 "$HERE/subset_columns.py" \
+  --src "$ROOT/data/_filled.csv" \
+  --out "$OUT_CSV" \
+  --report "$ROOT/data/coverage.json" || die "subset failed"
+rm -f "$ROOT/data/_filled.csv"
+
+# ---- 4. readme -----------------------------------------------------------
+log "generating README"
+python3 "$HERE/gen_readme.py" --csv "$OUT_CSV" --out "$README" || die "readme failed"
+
+# ---- 5. validate ---------------------------------------------------------
+log "validating"
+python3 "$HERE/validate_dataset.py" --csv "$OUT_CSV" || die "validation failed"
+
+log "done: $OUT_CSV"
+sha256sum "$OUT_CSV"
