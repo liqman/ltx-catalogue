@@ -5,3 +5,6 @@ data/*.json
 logs/
 *.pyc
 __pycache__/
+
+# local analysis output (regenerated, not part of the dataset)
+scripts/gap_report.json
