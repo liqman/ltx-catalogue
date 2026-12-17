@@ -61,14 +61,37 @@ git add -- "$CSV" "$README" "$HERE"
 
 if [ "$NEW" = "$OLD" ] && git diff --quiet -- README.md 2>/dev/null \
    && git diff --quiet --cached 2>/dev/null; then
-  log "data unchanged (sha256 $NEW) — nothing to commit"
-  exit 0
+  # Nothing new to commit — but a previous run may have committed and then
+  # failed to push (an egress that blocks port 22 looks exactly like that).
+  AHEAD=$(git rev-list --count HEAD --not --remotes 2>/dev/null || echo 1)
+  if [ "${AHEAD:-0}" = "0" ]; then
+    log "data unchanged (sha256 $NEW) — nothing to commit"
+    exit 0
+  fi
+  log "data unchanged but $AHEAD local commit(s) not yet on the remote — pushing"
+else
+  git commit -q -m "data: update catalogue ($(date -u +%F)) [${NEW:0:12}]" \
+    || die "commit failed"
 fi
 
-git commit -q -m "data: update catalogue ($(date -u +%F)) [${NEW:0:12}]" \
-  || die "commit failed"
-
-log "pushing to $REPO_URL ($BRANCH)"
-git push -q origin "HEAD:$BRANCH" || die "push failed"
+# ---- push ---------------------------------------------------------------
+# GitHub's SSH port 22 is blocked on some egress networks (the connection is
+# simply closed).  ssh.github.com:443 is GitHub's documented fallback, so try
+# the configured remote first and fall back to the 443 endpoint.
+push_ok=0
+for attempt in 1 2 3; do
+  log "pushing to $REPO_URL ($BRANCH) attempt $attempt"
+  if git push -q origin "HEAD:$BRANCH"; then push_ok=1; break; fi
+  sleep 5
+done
+if [ "$push_ok" -ne 1 ]; then
+  for attempt in 1 2 3; do
+    log "retrying push over ssh.github.com:443 attempt $attempt"
+    if git -c "url.ssh://git@ssh.github.com:443/.insteadOf=git@github.com:" \
+         push -q origin "HEAD:$BRANCH"; then push_ok=1; break; fi
+    sleep 5
+  done
+fi
+[ "$push_ok" -eq 1 ] || die "push failed"
 
 log "published $NEW"
