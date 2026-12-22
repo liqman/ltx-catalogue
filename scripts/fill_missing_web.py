@@ -91,6 +91,10 @@ def main():
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--budget', type=float, default=0,
                     help='stop after this many seconds (0 = no limit)')
+    ap.add_argument('--cache', default=None,
+                    help='persistent javdb detail cache (vid -> fields): read '
+                         'for rows already resolved, written back for every '
+                         'row fetched so the daily budget advances')
     args = ap.parse_args()
 
     rows = list(csv.DictReader(open(args.csv, encoding='utf-8-sig')))
@@ -108,6 +112,53 @@ def main():
     stats = {}
     resolved = 0
     t0 = time.time()
+
+    # ---- persistent resolution cache ------------------------------------
+    # Without it every run refetches the same head of the queue: the filled
+    # cells live only in the published CSV, which the next run rebuilds from
+    # the master base, so the values vanish and the budget never reaches the
+    # tail.  Cache the parsed detail page per video id (and index it by 番号
+    # too — rows still missing their url have no video id yet).
+    cache = {}
+    if args.cache and os.path.exists(args.cache):
+        try:
+            cache = json.load(open(args.cache, encoding='utf-8'))
+        except Exception:
+            cache = {}
+    cache_by_code = {}
+    for _k, _v in cache.items():
+        if isinstance(_v, dict) and _v.get('code'):
+            cache_by_code[_v['code']] = _k
+    if args.cache:
+        print(f'javdb cache      : {len(cache)} entries ({len(cache_by_code)} by code)')
+
+    def flush_cache():
+        if not args.cache:
+            return
+        tmp = args.cache + '.tmp'
+        os.makedirs(os.path.dirname(os.path.abspath(tmp)), exist_ok=True)
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(cache, f, ensure_ascii=False)
+        os.replace(tmp, args.cache)
+
+    def apply_fields(r, gaps, d):
+        for col in gaps:
+            val = d.get(col)
+            if col == 'actors':
+                val = ' | '.join(d.get('actors') or []) if d.get('actors') else ''
+            if not val:
+                continue
+            val = str(val).strip()
+            # javdb has no Chinese title for most works, so its visible title
+            # is the Japanese original.  It must not be copied into title_zh:
+            # that column is the Chinese one.  The Japanese original stays in
+            # `title`.
+            if col == 'title_zh' and KANA.search(val):
+                continue
+            r[col] = val
+            stats[col] = stats.get(col, 0) + 1
+
+    cached_hits = 0
 
     def out_of_budget():
         return args.budget and (time.time() - t0) > args.budget
@@ -132,12 +183,21 @@ def main():
         os.replace(tmp, path)
 
     for i, (r, gaps) in enumerate(todo, 1):
+        vid = vid_of(r)
+        if not vid:
+            vid = cache_by_code.get(r['code'], '')
+        cached = cache.get(vid) if vid else None
+        if cached:
+            # already resolved on an earlier run: fill for free, no request,
+            # no budget spent — this is what advances the queue frontier
+            cached_hits += 1
+            apply_fields(r, gaps, cached)
+            continue
         if out_of_budget():
             print(f'  time budget reached after {i} rows '
                   f'({time.time() - t0:.0f}s) — the rest is left for tomorrow',
                   file=sys.stderr)
             break
-        vid = vid_of(r)
         if not vid:
             vid = search_vid(r['code'])
             time.sleep(args.gap)
@@ -149,28 +209,24 @@ def main():
         except Exception:
             continue
         d = parse_detail(html, vid)
-        for col in gaps:
-            val = d.get(col)
-            if col == 'actors':
-                val = ' | '.join(d.get('actors') or []) if d.get('actors') else ''
-            if not val:
-                continue
-            val = str(val).strip()
-            # javdb has no Chinese title for most works, so its visible title
-            # is the Japanese original.  It must not be copied into title_zh:
-            # that column is the Chinese one.  The Japanese original stays in
-            # `title`.
-            if col == 'title_zh' and KANA.search(val):
-                continue
-            r[col] = val
-            stats[col] = stats.get(col, 0) + 1
+        entry = {'vid': vid, 'code': d.get('code') or r['code'], '_gaps': gaps}
+        for k in FILLABLE + ['score', 'votes']:
+            if d.get(k) not in (None, '', []):
+                entry[k] = d.get(k)
+        cache[vid] = entry
+        if r['code'] not in cache_by_code:
+            cache_by_code[r['code']] = vid
+        apply_fields(r, gaps, entry)
         if i % 20 == 0:
             print(f'  [{i}/{len(todo)}] resolved={resolved} '
                   f'filled={sum(stats.values())}', file=sys.stderr)
             flush(rows, header, args.out)
+            flush_cache()
         time.sleep(args.gap)
 
     flush(rows, header, args.out)
+    flush_cache()
+    print(f'  from cache    : {cached_hits} rows (no request)')
 
     out_rows = sorted(rows, key=lambda r: r.get('code', ''))
     buf = io.StringIO(newline='')

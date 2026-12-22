@@ -79,6 +79,7 @@ log "filling the remaining gaps from the web"
 python3 "$HERE/fill_missing_web.py" \
   --csv "$OUT_CSV" \
   --out "$ROOT/data/_webfilled.csv" \
+  --cache "$ROOT/cache/javdb_gap.json" \
   --gap "${LTX_WEB_GAP:-1.1}" \
   --budget "${LTX_WEB_BUDGET:-900}" \
   --report "$ROOT/data/web_fill_report.json" || die "web fill failed"

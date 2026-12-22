@@ -141,11 +141,14 @@ def main():
     # index it by the video id found in each row's javdb url.  Without this
     # index the cache would never match a row.
     by_vid = {}
+    by_code = {}
     for v in detail.values():
         if isinstance(v, dict) and v.get('vid'):
             by_vid[v['vid']] = v
+        if isinstance(v, dict) and v.get('code'):
+            by_code[v['code']] = v
     if by_vid:
-        print(f'javdb vid index   : {len(by_vid)} entries')
+        print(f'javdb vid index   : {len(by_vid)} entries  by code: {len(by_code)}')
 
     stats = {'normalised': {}, 'filled': {}}
 
@@ -178,7 +181,10 @@ def main():
                 bump('normalised', col)
 
         # ---- filling (empty cells only) -------------------------------
-        d = by_vid.get(vid)
+        # The cache is keyed by javdb video id, but a row that is still missing
+        # its url has no video id yet — match on 番号 as well, otherwise the
+        # rows with the most gaps could never take a cached value.
+        d = by_vid.get(vid) or by_code.get(code)
         if d:
             mapping = {
                 'title': d.get('title'),
