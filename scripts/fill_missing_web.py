@@ -129,8 +129,25 @@ def main():
     for _k, _v in cache.items():
         if isinstance(_v, dict) and _v.get('code'):
             cache_by_code[_v['code']] = _k
+    # javdb records the 番号 in its own spelling (no year prefix, unpadded
+    # number), while a row can carry `261ARA-186` / `ABF-048`.  Without an
+    # alias index the cached value is missed and the cell stays blank (or is
+    # refetched every day) — `261ARA-186` was lost this way once.
+    def _norm_code(c):
+        c = (c or '').strip().upper()
+        c = re.sub(r'^\d{2,3}(?=[A-Z])', '', c)
+        m = re.match(r'^(.*?)-(\d+)$', c)
+        if m:
+            c = f'{m.group(1)}-{int(m.group(2))}'
+        return c
+
+    cache_by_norm = {}
+    for _k, _v in cache.items():
+        if isinstance(_v, dict) and _v.get('code'):
+            cache_by_norm.setdefault(_norm_code(_v['code']), _k)
     if args.cache:
-        print(f'javdb cache      : {len(cache)} entries ({len(cache_by_code)} by code)')
+        print(f'javdb cache      : {len(cache)} entries '
+              f'({len(cache_by_code)} by code, {len(cache_by_norm)} by normalised code)')
 
     def flush_cache():
         if not args.cache:
@@ -186,6 +203,9 @@ def main():
         vid = vid_of(r)
         if not vid:
             vid = cache_by_code.get(r['code'], '')
+        if not vid:
+            # alias spelling: `261ARA-186` -> `ARA-186`
+            vid = cache_by_norm.get(_norm_code(r['code']), '')
         cached = cache.get(vid) if vid else None
         if cached:
             # already resolved on an earlier run: fill for free, no request,
@@ -216,6 +236,7 @@ def main():
         cache[vid] = entry
         if r['code'] not in cache_by_code:
             cache_by_code[r['code']] = vid
+        cache_by_norm.setdefault(_norm_code(r['code']), vid)
         apply_fields(r, gaps, entry)
         if i % 20 == 0:
             print(f'  [{i}/{len(todo)}] resolved={resolved} '

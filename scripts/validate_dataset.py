@@ -47,9 +47,15 @@ MAX_DATE = date(2035, 12, 31)
 # `links` is 100% except for the handful of works the upstream has indexed
 # but not yet published a file for (pending upstream), so the threshold sits
 # just below that.
+# `score`: the upstream only gives a rating to a work that has votes — 1444
+# of 10376 site items carry rawScore=None with votes=0, so the source ceiling
+# is ~86%.  The published file sits above that only because already-rated
+# rows keep their value.  Verified: every CSV row whose site item has a
+# rawScore is filled (0 gaps), so the shortfall is the source's, not a
+# mapping bug.  Threshold sits just below the real ceiling.
 MIN_COVERAGE = {
     'code': 1.0, 'title': 0.95, 'title_zh': 0.95, 'actors': 0.93,
-    'date': 0.95, 'maker': 0.95, 'cover': 0.93, 'url': 0.95, 'score': 0.90,
+    'date': 0.95, 'maker': 0.95, 'cover': 0.93, 'url': 0.95, 'score': 0.85,
     'votes': 0.97, 'links': 0.999, 'shot': 0.75, 'added_at': 0.90,
     'director': 0.70,
 }
