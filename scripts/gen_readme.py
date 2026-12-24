@@ -82,6 +82,11 @@ def main():
 
     top_makers = ', '.join(f'{m} ({k})' for m, k in makers.most_common(8))
 
+    score_empty = n - cov.get('score', 0)
+    score_votes0 = sum(1 for r in rows
+                       if not (r.get('score') or '').strip()
+                       and (r.get('votes') or '').strip() in ('0', ''))
+
     digest = sha256(args.csv)
     size = os.path.getsize(args.csv)
     now = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
@@ -131,7 +136,8 @@ Jasna-LTX 资源库作品清单的每日全量快照，按作品番号索引。
   随每日更新逐步补齐。
 - **上游本身没有该字段**：`director` 的空值绝大多数属于这一类——上游
   目录与 javdb 详情页都没有为该作品登记导演，已抽样核对确认，不是抓取
-  失败。这类单元格会一直留空。
+  失败。`score` 同理：上游只给已有投票的作品评分，该列 {score_empty} 个空值里
+  {score_votes0} 个的 `votes` 为 0（即上游本来就没有评分）。这类单元格会一直留空。
 
 ## 主要片商
 
