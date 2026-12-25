@@ -45,6 +45,11 @@ UA = ('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
 RE_VID = re.compile(r'/v/([A-Za-z0-9]+)')
 RE_COVER_VID = re.compile(r'/covers/[0-9a-z]{2}/([A-Za-z0-9]+)\.jpg')
 RE_SEARCH = re.compile(r'/v/([A-Za-z0-9]+)"', re.S)
+# one search-result card: the link to the detail page and the 番号 badge
+RE_SEARCH_CARD = re.compile(
+    r'<a href="/v/([A-Za-z0-9]+)"[^>]*>.*?'
+    r'<div class="video-title"><strong>([^<]+)</strong>', re.S)
+FULL_CODE = re.compile(r'^[A-Z0-9]+-\d+$')
 KANA = re.compile(r'[ぁ-ゟァ-ヿ]')
 
 FILLABLE = ['title', 'title_zh', 'date', 'maker', 'director', 'actors',
@@ -71,6 +76,16 @@ def vid_of(row):
     return ''
 
 
+def norm_code(c):
+    """Normalise a 番号 for comparison: drop a year prefix, strip zero padding."""
+    c = (c or '').strip().upper()
+    c = re.sub(r'^\d{2,3}(?=[A-Z])', '', c)
+    m = re.match(r'^(.*?)-(\d+)$', c)
+    if m:
+        c = f'{m.group(1)}-{int(m.group(2))}'
+    return c
+
+
 def search_vid(code):
     """Resolve a 番号 to a javdb video id via the site search."""
     url = 'https://javdb.com/search?q=' + urllib.parse.quote(code)
@@ -80,6 +95,21 @@ def search_vid(code):
         return ''
     m = RE_SEARCH.search(html)
     return m.group(1) if m else ''
+
+
+def search_vids(code):
+    """Search javdb and return (vid, 番号) for every result card.
+
+    A search whose 番号 is not indexed answers with *related* works
+    (`FLAB-004` → FLAB-014, FLAB-009, …).  The caller must require an exact
+    番号 match; taking the first link attached another work's cast to the row.
+    """
+    url = 'https://javdb.com/search?q=' + urllib.parse.quote(code)
+    try:
+        html = fetch(url)
+    except Exception:
+        return []
+    return RE_SEARCH_CARD.findall(html)
 
 
 def main():
@@ -134,12 +164,7 @@ def main():
     # alias index the cached value is missed and the cell stays blank (or is
     # refetched every day) — `261ARA-186` was lost this way once.
     def _norm_code(c):
-        c = (c or '').strip().upper()
-        c = re.sub(r'^\d{2,3}(?=[A-Z])', '', c)
-        m = re.match(r'^(.*?)-(\d+)$', c)
-        if m:
-            c = f'{m.group(1)}-{int(m.group(2))}'
-        return c
+        return norm_code(c)
 
     cache_by_norm = {}
     for _k, _v in cache.items():
@@ -201,12 +226,20 @@ def main():
 
     for i, (r, gaps) in enumerate(todo, 1):
         vid = vid_of(r)
+        own_vid = bool(vid)          # from the row's own url/cover: authoritative
         if not vid:
             vid = cache_by_code.get(r['code'], '')
         if not vid:
             # alias spelling: `261ARA-186` -> `ARA-186`
             vid = cache_by_norm.get(_norm_code(r['code']), '')
         cached = cache.get(vid) if vid else None
+        if cached and not own_vid:
+            ec = str(cached.get('code') or '').strip().upper()
+            # a search-resolved cache entry from an earlier run may belong to
+            # a different work (the search answers with related 番号 when the
+            # exact one is not indexed) — never reuse it for this row
+            if FULL_CODE.match(ec) and norm_code(ec) != norm_code(r['code']):
+                cached = None
         if cached:
             # already resolved on an earlier run: fill for free, no request,
             # no budget spent — this is what advances the queue frontier
@@ -219,16 +252,25 @@ def main():
                   file=sys.stderr)
             break
         if not vid:
-            vid = search_vid(r['code'])
+            want = norm_code(r['code'])
+            cands = [v for v, c in search_vids(r['code'])
+                     if norm_code(c) == want]
             time.sleep(args.gap)
-            if not vid:
+            if not cands:
                 continue
+            vid = cands[0]
         resolved += 1
         try:
             html = fetch(f'https://javdb.com/v/{vid}')
         except Exception:
             continue
         d = parse_detail(html, vid)
+        if not own_vid:
+            got = norm_code(d.get('code') or '')
+            if got != norm_code(r['code']):
+                print(f'  skip {r["code"]}: vid {vid} is {d.get("code")}',
+                      file=sys.stderr)
+                continue
         entry = {'vid': vid, 'code': d.get('code') or r['code'], '_gaps': gaps}
         for k in FILLABLE + ['score', 'votes']:
             if d.get(k) not in (None, '', []):
